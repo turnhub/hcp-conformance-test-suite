@@ -355,7 +355,8 @@ docker run -p 4000:4000 \
 **Kubernetes**: publishing a GitHub release runs `.github/workflows/release.yml`,
 which pushes the image to the Artifact Registry named by the repository's
 `GCP_REGISTRY` variable, tagged `hcp-conformance:<release tag>` (the workflow
-says which variables it needs). Give the container port 4000, point the liveness and readiness probes at
+says which variables it needs, and how to set up the `release` environment it
+runs in). Give the container port 4000, point the liveness and readiness probes at
 `GET /health` (exempt from the HTTPS redirect), take `SECRET_KEY_BASE` from a
 Secret, and set `PHX_HOST` to the ingress host. Set `BIND_ADDRESS=0.0.0.0` if the
 pods have no IPv6.

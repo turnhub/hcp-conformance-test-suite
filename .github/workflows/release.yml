@@ -15,6 +15,13 @@ name: Release image
 #
 # The provider must trust this repository, and the service account needs
 # Artifact Registry Writer on the repository.
+#
+# The job runs in the release GitHub Environment (Settings → Environments).
+# Limit its deployment branches and tags to tags only, and have the service
+# account accept only this repository's jobs in that environment (OIDC subject
+# repo:<owner>/<repo>:environment:release), so a job on a branch can't push an
+# image, whatever its workflow says. Create the environment before the first
+# release: a job that names one that doesn't exist creates it with no rule.
 on:
   release:
     types: [released]
@@ -23,6 +30,7 @@ jobs:
   build-and-push-image:
     name: Build and push image
     runs-on: ubuntu-24.04
+    environment: release
     permissions:
       contents: read
       id-token: write
