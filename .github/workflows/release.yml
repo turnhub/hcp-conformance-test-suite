@@ -5,6 +5,13 @@ name: Release image
 # release tag, for a Kubernetes deployment to pull. It authenticates keylessly
 # through Workload Identity Federation, so no key is stored in GitHub.
 #
+# The release itself builds nothing: it runs the tagged commit's own copy of
+# this workflow, and a tag can be cut from any commit. It starts this workflow
+# again on the default branch for the release's tag. That run checks the
+# release is published and its tag is on the default branch, then builds the
+# tagged commit. To build a release again, run this workflow by hand on the
+# default branch with the release's tag.
+#
 # Where it pushes is set in repository variables (Settings → Secrets and
 # variables → Actions → Variables), so a fork publishes to its own registry:
 #
@@ -16,30 +23,76 @@ name: Release image
 # The provider must trust this repository, and the service account needs
 # Artifact Registry Writer on the repository.
 #
-# The job runs in the release GitHub Environment (Settings → Environments).
-# Limit its deployment branches and tags to tags only, and have the service
-# account accept only this repository's jobs in that environment (OIDC subject
-# repo:<owner>/<repo>:environment:release), so a job on a branch can't push an
-# image, whatever its workflow says. Create the environment before the first
-# release: a job that names one that doesn't exist creates it with no rule.
+# Have the service account accept only this repository's jobs on its default
+# branch (OIDC subject repo:<owner>/<repo>:ref:refs/heads/<default branch>),
+# not the whole repository. Then only workflow code that has been through the
+# default branch's pull request rules can push an image, and a workflow on
+# another branch, or on a tag cut from one, can't.
 on:
   release:
     types: [released]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to build and push, e.g. 0.0.11. Its release must be published and its tag on the default branch."
+        required: true
+        type: string
 
 jobs:
+  start:
+    name: Start the build on the default branch
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Start this workflow on the default branch for the release's tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ github.event.release.tag_name }}
+        run: gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --ref "${DEFAULT_BRANCH}" -f version="${VERSION}"
+
   build-and-push-image:
     name: Build and push image
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    environment: release
     permissions:
       contents: read
       id-token: write
     env:
       IMAGE_NAME: hcp-conformance
       REGISTRY: ${{ vars.GCP_REGISTRY }}
-      VERSION: ${{ github.event.release.tag_name }}
+      VERSION: ${{ inputs.version }}
     steps:
+      # The build checks out this commit, not the tag, so a tag moved after
+      # this check can't change what is built.
+      - name: Check the release is published and on the default branch
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "::error::Run this workflow on ${DEFAULT_BRANCH}, not ${GITHUB_REF}."
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${VERSION} is not a release tag such as 0.0.11."
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --silent
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${VERSION}" --jq .sha)
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${DEFAULT_BRANCH}...${sha}" --jq .status)
+          if [[ "$status" != "identical" && "$status" != "behind" ]]; then
+            echo "::error::${VERSION} (${sha}) is not on ${DEFAULT_BRANCH} (compare status: ${status})."
+            exit 1
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
       - name: Check the registry variables are set
         id: registry
         run: |
