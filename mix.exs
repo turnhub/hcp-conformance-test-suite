@@ -4,7 +4,7 @@ defmodule HcpConformance.MixProject do
   def project do
     [
       app: :hcp_conformance,
-      version: "0.1.0",
+      version: "0.1.1",
       description: "Conformance test suite for the Human Context Protocol (HCP) v1",
       package: [
         licenses: ["AGPL-3.0-or-later"],
